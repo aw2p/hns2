@@ -20,7 +20,7 @@ const array<String> TIPS = {
     "Change the round length with {callvote hns_match_time 150} (seconds) and the number of hunters with {callvote hns_seekers 2}",
     "Hiders pass through each other by default; {callvote hns_clip_teammates 1} makes them collide. {callvote hns_clip_teams 0} lets hunters pass through hiders too",
     "The GEISELN beacon pings every living hider's position every 10 seconds. Turn it off with {callvote hns_beacon 0}",
-    "Skill ratings use OpenSkill: win rounds, survive longer as a hider and win decisively to climb. Only rounds with 3+ human players and auto teams on are rated",
+    "You have separate Hunter and Hider ELO ratings: you gain or lose Hunter ELO while hunting and Hider ELO while hiding. Only rounds with 3+ human players and auto teams on are rated",
     "As a hunter, listen for the beacon and check every corner. As a hider, keep moving and use the boost blast to reach hiding spots",
     "With the powered gunblade, fire at the floor or a nearby wall to blast-boost yourself",
     "Hiders only have 50 health, so one knife hit is enough. Do not get cornered",

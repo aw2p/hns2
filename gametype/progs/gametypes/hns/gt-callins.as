@@ -363,13 +363,15 @@ String @GT_ScoreboardMessage( uint maxlen )
 
             int playerID = ( ent.isGhosting() && ( match.getState() == MATCH_STATE_PLAYTIME ) ) ? -( ent.playerNum + 1 ) : ent.playerNum;
 
-            // AVATAR Name Clan K D Surv ELO Ping R
+            // AVATAR Name Clan K D Surv Hunt Hide Ping R
+            // Hunt = ELO as a hunter, Hide = ELO as a hider
             entry = "&p " + playerID + " " + playerID + " "
                     + ent.client.clanName + " "
                     + hnsStats.getKills( ent.playerNum ) + " "
                     + hnsStats.getDeaths( ent.playerNum ) + " "
                     + hnsStats.getSurvived( ent.playerNum ) + " "
-                    + ratings.scoreboardValue( ent.client ) + " "
+                    + ratings.scoreboardValue( ent.client, true ) + " "
+                    + ratings.scoreboardValue( ent.client, false ) + " "
                     + ent.client.ping + " "
                     + ( ent.client.isReady() ? "1" : "0" ) + " ";
 
@@ -552,9 +554,9 @@ void GT_InitGametype()
     for ( int t = TEAM_PLAYERS; t < GS_MAX_TEAMS; t++ )
         gametype.setTeamSpawnsystem( t, SPAWNSYSTEM_INSTANT, 0, 0, false );
 
-    // scoreboard: AVATAR Name Clan K D Surv ELO Ping R
-    G_ConfigString( CS_SCB_PLAYERTAB_LAYOUT, "%a l1 %n 112 %s 40 %i 24 %i 24 %i 36 %s 34 %l 32 %r l1" );
-    G_ConfigString( CS_SCB_PLAYERTAB_TITLES, "AVATAR Name Clan K D Surv ELO Ping R" );
+    // scoreboard: AVATAR Name Clan K D Surv Hunt Hide Ping R (Hunt/Hide = role ELOs)
+    G_ConfigString( CS_SCB_PLAYERTAB_LAYOUT, "%a l1 %n 104 %s 32 %i 20 %i 20 %i 30 %s 34 %s 34 %l 26 %r l1" );
+    G_ConfigString( CS_SCB_PLAYERTAB_TITLES, "AVATAR Name Clan K D Surv Hunt Hide Ping R" );
 
     // team names (also makes the team menu show JAEGERS / GEISELN)
     hnsSetTeamNames();

@@ -2,24 +2,27 @@
 // roles (1-4 hunters vs many hiders).
 //
 // Uses the Weng-Lin Bayesian approximation (Bradley-Terry full-pairing model,
-// as used by OpenSkill). Every player has a skill estimate (mu) and an
-// uncertainty (sigma). One rating is kept per player: team strength is the sum
-// of the players' mu, so hunters (a small team) and hiders (a big team) are
-// compared as two teams, and uneven player counts work exactly like JCA's
-// 3v2 rounds.
+// as used by OpenSkill). Every player has TWO separate ratings, each with its
+// own skill estimate (mu) and uncertainty (sigma):
+//   * Hunter rating - updated only in rounds the player hunts (JAEGERS)
+//   * Hider rating  - updated only in rounds the player hides (GEISELN)
+// Team strength sums the relevant role ratings: the hunters' Hunter ratings vs
+// the hiders' Hider ratings, so uneven player counts work like JCA's 3v2.
+// Hunter selection is a rotation quota (see player.as), so every player gets
+// both hunter and hider rounds and both ratings get measured.
 //
 // The BT score is binary win/loss (1 / 0 / draw 0.5), so the predicted win
 // chance stays calibrated. The round's dominance margin (computeScoreAlpha)
 // only scales the size of the rating move (RATING_MARGIN_WEIGHT), and after
 // the team update each hider gets a small individual survival adjustment
-// (RATING_SURVIVAL_*) so hiding skill shows up in ratings even when the team
-// result is shared. Hunter selection is a rotation quota (see player.as), so
-// every player gets hunter rounds to be measured in.
+// (RATING_SURVIVAL_*, applied to their Hider rating) so hiding skill shows up
+// even when the team result is shared.
 //
 // Ratings persist in a flat text file, one player per line:
-//   <steam_id> <mu> <sigma> <rounds> <last known name>
+//   <steam_id> <muH> <sigmaH> <roundsH> <muD> <sigmaD> <roundsD> <last known name>
+// (the old single-rating ratings/hns.txt is no longer read)
 
-const String RATINGS_FILE = "ratings/hns.txt";
+const String RATINGS_FILE = "ratings/hns2.txt";
 
 const double RATING_MU = 25.0;
 const double RATING_SIGMA = RATING_MU / 3.0;
@@ -30,11 +33,10 @@ const double RATING_KAPPA = 0.0001;            // lower bound on sigma shrink fa
 // Displayed rating is the conservative estimate (mu - 3 sigma: the player is
 // very likely at least this good), shifted so a brand new player shows 0:
 //
-//   ((mu - 3 sigma) - (baseline - 3 RATING_SIGMA)) * RATING_DISPLAY_SCALE
+//   ((mu - 3 sigma) - (baselineRole - 3 RATING_SIGMA)) * RATING_DISPLAY_SCALE
 //
-// baseline is the average mu of all rated players. New players start at 0 and
-// climb as the system becomes confident in them; an established average player
-// sits around 80. Only very weak players go negative.
+// baselineRole is the average mu of all rated players in that role. New
+// players start at 0 in both roles and climb as the system becomes confident.
 const double RATING_DISPLAY_SCALE = 4.0;
 const double RATING_CONSERVATIVE_SIGMAS = 3.0;
 
@@ -51,10 +53,11 @@ const double RATING_E = 2.718281828459045; // the script API has pow() but no ex
 // Binary win/loss is the BT score; the dominance margin only scales the update.
 const double RATING_MARGIN_WEIGHT = 0.3;
 
-// Individual hider survival contribution (applied after the team update).
-// A hider's personal round score is 1.0 for surviving to the timer, or
-// 0.5 * fraction of the round survived when caught. The expected personal
-// score comes from the logistic of their rating against the hunter's:
+// Individual hider survival contribution (applied after the team update, to
+// the hider's Hider rating). A hider's personal round score is 1.0 for
+// surviving to the timer, or 0.5 * fraction of the round survived when caught.
+// The expected personal score comes from the logistic of the hider rating
+// against the hunter rating:
 //   sigmoid( RATING_SURVIVAL_OFFSET + (mu_hider - mu_hunter) / RATING_SURVIVAL_SCALE )
 // A hider doing better than expected gains a little rating, one doing worse
 // loses a little, independently of how the team did.
@@ -62,10 +65,9 @@ const double RATING_SURVIVAL_WEIGHT = 0.25;
 const double RATING_SURVIVAL_SCALE = 12.0;
 const double RATING_SURVIVAL_OFFSET = 0.6;
 
+// One role's OpenSkill rating.
 class PlayerRating
 {
-    String steamId;
-    String name;
     double mu;
     double sigma;
     int rounds;
@@ -78,22 +80,38 @@ class PlayerRating
     }
 }
 
+// A player's persisted identity plus both role ratings.
+class PlayerProfile
+{
+    String steamId;
+    String name;
+    PlayerRating @hunter;
+    PlayerRating @hider;
+
+    PlayerProfile()
+    {
+        @this.hunter = PlayerRating();
+        @this.hider = PlayerRating();
+    }
+}
+
 // One participant of the round being played, captured when the round starts.
 class RoundParticipant
 {
     int team;
     int playerNum;
     String steamId;
-    PlayerRating @rating; // null for players without a steam id (unrated)
-    double displayBefore;  // displayValue before this round's update
+    PlayerRating @rating; // role rating (hunter or hider); null when unrated (no steam id)
+    double displayBefore; // displayValue before this round's update
 }
 
 class RatingSystem
 {
-    array<PlayerRating@> players;
+    array<PlayerProfile@> players;
     Dictionary index; // steamId -> position in players
     array<RoundParticipant@> participants;
-    double baseline;  // average mu, recalculated on load so values stay stable during a map
+    double baselineHunter; // average Hunter mu, recalculated on load
+    double baselineHider;  // average Hider mu, recalculated on load
 
     // State of the round being played / the last finished round.
     bool rated;           // the current round will update ratings
@@ -102,22 +120,28 @@ class RatingSystem
 
     RatingSystem()
     {
-        this.baseline = RATING_MU;
+        this.baselineHunter = RATING_MU;
+        this.baselineHider = RATING_MU;
         this.rated = false;
         this.unratedReason = "";
         this.lastWinChance = -1.0;
     }
 
-    int displayValue( PlayerRating @r )
+    double baselineFor( bool hunterRole )
     {
-        return rint( this.exactDisplayValue( r ) );
+        return hunterRole ? this.baselineHunter : this.baselineHider;
+    }
+
+    int displayValue( PlayerRating @r, bool hunterRole )
+    {
+        return rint( this.exactDisplayValue( r, hunterRole ) );
     }
 
     // displayValue before rounding, for showing a round's change to one decimal place.
-    double exactDisplayValue( PlayerRating @r )
+    double exactDisplayValue( PlayerRating @r, bool hunterRole )
     {
         double conservative = r.mu - RATING_CONSERVATIVE_SIGMAS * r.sigma;
-        double newPlayer = this.baseline - RATING_CONSERVATIVE_SIGMAS * RATING_SIGMA;
+        double newPlayer = this.baselineFor( hunterRole ) - RATING_CONSERVATIVE_SIGMAS * RATING_SIGMA;
         return ( conservative - newPlayer ) * RATING_DISPLAY_SCALE;
     }
 
@@ -134,21 +158,32 @@ class RatingSystem
         return sign + ( tenths / 10 ) + "." + ( tenths % 10 );
     }
 
-    // Best skill estimate for a client; unrated clients count as average.
-    double muOf( Client @client )
+    // Best skill estimate for a client in a role; unrated clients count as average.
+    double muOf( Client @client, bool hunterRole )
     {
+        double base = this.baselineFor( hunterRole );
         if ( @client == null )
-            return this.baseline;
-        PlayerRating @r = this.find( this.steamIdOf( client ) );
-        return ( @r == null ) ? this.baseline : r.mu;
+            return base;
+        PlayerProfile @profile = this.findProfile( this.steamIdOf( client ) );
+        if ( @profile == null )
+            return base;
+        if ( hunterRole )
+            return profile.hunter.mu;
+        return profile.hider.mu;
     }
 
-    double sigmaSqOf( Client @client )
+    double sigmaSqOf( Client @client, bool hunterRole )
     {
         if ( @client == null )
             return RATING_SIGMA * RATING_SIGMA;
-        PlayerRating @r = this.find( this.steamIdOf( client ) );
-        double sigma = ( @r == null ) ? RATING_SIGMA : r.sigma;
+        PlayerProfile @profile = this.findProfile( this.steamIdOf( client ) );
+        if ( @profile == null )
+            return RATING_SIGMA * RATING_SIGMA;
+        double sigma;
+        if ( hunterRole )
+            sigma = profile.hunter.sigma;
+        else
+            sigma = profile.hider.sigma;
         return sigma * sigma;
     }
 
@@ -164,20 +199,29 @@ class RatingSystem
         return 1.0 / ( 1.0 + pow( RATING_E, -x ) );
     }
 
-    void updateBaseline()
+    void updateBaselines()
     {
-        double total = 0.0;
-        int count = 0;
+        double totalH = 0.0;
+        double totalD = 0.0;
+        int countH = 0;
+        int countD = 0;
         for ( uint i = 0; i < this.players.length(); i++ )
         {
-            if ( this.players[i].rounds > 0 )
+            PlayerProfile @p = this.players[i];
+            if ( p.hunter.rounds > 0 )
             {
-                total += this.players[i].mu;
-                count++;
+                totalH += p.hunter.mu;
+                countH++;
+            }
+            if ( p.hider.rounds > 0 )
+            {
+                totalD += p.hider.mu;
+                countD++;
             }
         }
 
-        this.baseline = ( count > 0 ) ? total / count : RATING_MU;
+        this.baselineHunter = ( countH > 0 ) ? totalH / countH : RATING_MU;
+        this.baselineHider = ( countD > 0 ) ? totalD / countD : RATING_MU;
     }
 
     // Returns the client's steam id, or "" if the client can't be rated.
@@ -193,7 +237,7 @@ class RatingSystem
         return steamId;
     }
 
-    PlayerRating @find( const String &in steamId )
+    PlayerProfile @findProfile( const String &in steamId )
     {
         int64 i;
         if ( steamId.empty() || !this.index.get( steamId, i ) )
@@ -202,32 +246,34 @@ class RatingSystem
         return this.players[uint( i )];
     }
 
-    PlayerRating @findOrCreate( Client @client )
+    PlayerProfile @findOrCreate( Client @client )
     {
         String steamId = this.steamIdOf( client );
         if ( steamId.empty() )
             return null;
 
-        PlayerRating @rating = this.find( steamId );
-        if ( @rating == null )
+        PlayerProfile @profile = this.findProfile( steamId );
+        if ( @profile == null )
         {
-            @rating = PlayerRating();
-            rating.steamId = steamId;
-            rating.mu = this.baseline;
+            @profile = PlayerProfile();
+            profile.steamId = steamId;
+            profile.hunter.mu = this.baselineHunter;
+            profile.hider.mu = this.baselineHider;
             this.index.set( steamId, int64( this.players.length() ) );
-            this.players.insertLast( rating );
+            this.players.insertLast( profile );
         }
 
-        rating.name = client.name.removeColorTokens();
+        profile.name = client.name.removeColorTokens();
 
-        return rating;
+        return profile;
     }
 
     void load()
     {
         this.players.resize( 0 );
         this.index.deleteAll();
-        this.baseline = RATING_MU;
+        this.baselineHunter = RATING_MU;
+        this.baselineHider = RATING_MU;
 
         if ( !G_FileExists( RATINGS_FILE ) )
             return;
@@ -245,28 +291,31 @@ class RatingSystem
             if ( steamId.empty() || this.index.exists( steamId ) )
                 continue;
 
-            PlayerRating @rating = PlayerRating();
-            rating.steamId = steamId;
-            rating.mu = line.getToken( 1 ).toFloat();
-            rating.sigma = line.getToken( 2 ).toFloat();
-            rating.rounds = line.getToken( 3 ).toInt();
-            rating.name = "";
-            for ( uint t = 4;; t++ )
+            PlayerProfile @profile = PlayerProfile();
+            profile.steamId = steamId;
+            profile.hunter.mu = line.getToken( 1 ).toFloat();
+            profile.hunter.sigma = line.getToken( 2 ).toFloat();
+            profile.hunter.rounds = line.getToken( 3 ).toInt();
+            profile.hider.mu = line.getToken( 4 ).toFloat();
+            profile.hider.sigma = line.getToken( 5 ).toFloat();
+            profile.hider.rounds = line.getToken( 6 ).toInt();
+            profile.name = "";
+            for ( uint t = 7;; t++ )
             {
                 String token = line.getToken( t );
                 if ( token.empty() )
                     break;
-                rating.name += ( t > 4 ? " " : "" ) + token;
+                profile.name += ( t > 7 ? " " : "" ) + token;
             }
 
-            if ( rating.sigma <= 0 )
+            if ( profile.hunter.sigma <= 0 || profile.hider.sigma <= 0 )
                 continue; // corrupt line
 
             this.index.set( steamId, int64( this.players.length() ) );
-            this.players.insertLast( rating );
+            this.players.insertLast( profile );
         }
 
-        this.updateBaseline();
+        this.updateBaselines();
 
         G_Print( "Loaded " + this.players.length() + " player ratings from " + RATINGS_FILE + "\n" );
     }
@@ -276,8 +325,11 @@ class RatingSystem
         String content = "";
         for ( uint i = 0; i < this.players.length(); i++ )
         {
-            PlayerRating @r = this.players[i];
-            content += r.steamId + " " + float( r.mu ) + " " + float( r.sigma ) + " " + r.rounds + " " + r.name + "\n";
+            PlayerProfile @p = this.players[i];
+            content += p.steamId
+                + " " + float( p.hunter.mu ) + " " + float( p.hunter.sigma ) + " " + p.hunter.rounds
+                + " " + float( p.hider.mu ) + " " + float( p.hider.sigma ) + " " + p.hider.rounds
+                + " " + p.name + "\n";
         }
 
         if ( !G_WriteFile( RATINGS_FILE, content ) )
@@ -325,9 +377,17 @@ class RatingSystem
                 }
                 else
                 {
-                    @p.rating = this.findOrCreate( ent.client );
-                    if ( @p.rating != null )
+                    PlayerProfile @profile = this.findOrCreate( ent.client );
+                    if ( @profile != null )
+                    {
+                        PlayerRating @roleRating;
+                        if ( t == TEAM_ALPHA )
+                            @roleRating = profile.hunter;
+                        else
+                            @roleRating = profile.hider;
+                        @p.rating = roleRating;
                         ratedCount++;
+                    }
                 }
 
                 this.participants.insertLast( p );
@@ -381,7 +441,10 @@ class RatingSystem
                 Client @client = @G_GetClient( p.playerNum );
                 if ( @client != null && client.state() >= CS_SPAWNED && this.steamIdOf( client ) == p.steamId )
                 {
-                    G_PrintMsg( client.getEnt(), "Skill: " + this.displayValue( p.rating ) + " (no change, " + this.unratedReason + ")\n" );
+                    bool hunterRole = ( p.team == TEAM_ALPHA );
+                    String prefix = hunterRole ? "Hunter" : "Hider";
+                    G_PrintMsg( client.getEnt(), prefix + ": " + this.displayValue( p.rating, hunterRole )
+                        + " (no change, " + this.unratedReason + ")\n" );
                 }
             }
             this.participants.resize( 0 );
@@ -403,8 +466,9 @@ class RatingSystem
             dominance = 1.0;
         double marginMult = 1.0 + RATING_MARGIN_WEIGHT * abs( 2.0 * dominance - 1.0 );
 
-        // team totals; unrated participants (no steam id) count as average players.
-        // Rated players get tau added to sigma first so it never collapses to zero.
+        // team totals; unrated participants (no steam id) count as average players
+        // in their role. Rated players get tau added to sigma first so it never
+        // collapses to zero.
         array<double> teamMu( GS_MAX_TEAMS );
         array<double> teamSigmaSq( GS_MAX_TEAMS );
         array<int> ratedCount( GS_MAX_TEAMS );
@@ -426,7 +490,8 @@ class RatingSystem
             }
             else
             {
-                teamMu[p.team] += this.baseline;
+                bool hunterRole = ( p.team == TEAM_ALPHA );
+                teamMu[p.team] += this.baselineFor( hunterRole );
                 teamSigmaSq[p.team] += RATING_SIGMA * RATING_SIGMA;
             }
         }
@@ -466,7 +531,8 @@ class RatingSystem
             if ( @r == null )
                 continue;
 
-            p.displayBefore = this.exactDisplayValue( r );
+            bool hunterRole = ( p.team == TEAM_ALPHA );
+            p.displayBefore = this.exactDisplayValue( r, hunterRole );
             double sigmaSq = r.sigma * r.sigma + RATING_TAU * RATING_TAU;
             double share = sigmaSq / teamSigmaSq[p.team];
 
@@ -479,8 +545,8 @@ class RatingSystem
         }
 
         // Individual hider survival adjustment: reward hiders who survive longer
-        // than their rating predicts against the hunter(s), penalise those who
-        // are caught early. Only rated participants with a personal score count.
+        // than their Hider rating predicts against the hunters' Hunter rating,
+        // penalise those caught early. Applies to the hider role rating.
         if ( @hiderScores != null && hiderScores.length() > 0 )
         {
             double hunterMuSum = 0.0;
@@ -525,11 +591,14 @@ class RatingSystem
             if ( @r == null )
                 continue;
 
-            double change = this.exactDisplayValue( r ) - p.displayBefore;
+            bool hunterRole = ( p.team == TEAM_ALPHA );
+            String prefix = hunterRole ? "Hunter" : "Hider";
+            double change = this.exactDisplayValue( r, hunterRole ) - p.displayBefore;
             Client @client = @G_GetClient( p.playerNum );
             if ( @client != null && client.state() >= CS_SPAWNED && this.steamIdOf( client ) == p.steamId )
             {
-                G_PrintMsg( client.getEnt(), "Skill: " + this.displayValue( r ) + " (" + this.formatChange( change ) + ")\n" );
+                G_PrintMsg( client.getEnt(), prefix + ": " + this.displayValue( r, hunterRole )
+                    + " (" + this.formatChange( change ) + ")\n" );
             }
         }
 
@@ -540,6 +609,7 @@ class RatingSystem
     // Alpha's predicted chance of beating beta as the teams stand, or -1 if a team is empty.
     // Reads client.team directly (not the engine's team member lists, which only
     // refresh once per frame) so it is right immediately after role assignment.
+    // The hunters' Hunter ratings are summed against the hiders' Hider ratings.
     double currentWinChance()
     {
         array<double> mu( GS_MAX_TEAMS );
@@ -555,12 +625,16 @@ class RatingSystem
             Client @client = @G_GetClient( i );
             if ( @client == null || client.state() < CS_SPAWNED )
                 continue;
-            if ( client.team != TEAM_ALPHA && client.team != TEAM_BETA )
-                continue;
-
-            int t = client.team;
-            mu[t] += this.muOf( client );
-            sigmaSq[t] += this.sigmaSqOf( client );
+            if ( client.team == TEAM_ALPHA )
+            {
+                mu[TEAM_ALPHA] += this.muOf( client, true );
+                sigmaSq[TEAM_ALPHA] += this.sigmaSqOf( client, true );
+            }
+            else if ( client.team == TEAM_BETA )
+            {
+                mu[TEAM_BETA] += this.muOf( client, false );
+                sigmaSq[TEAM_BETA] += this.sigmaSqOf( client, false );
+            }
         }
 
         if ( sigmaSq[TEAM_ALPHA] == 0 || sigmaSq[TEAM_BETA] == 0 )
@@ -589,18 +663,24 @@ class RatingSystem
         }
     }
 
-    // Scoreboard text for a player's rating.
-    String scoreboardValue( Client @client )
+    // Scoreboard text for a player's rating in a role (true = Hunter, false = Hider).
+    String scoreboardValue( Client @client, bool hunterRole )
     {
         String steamId = this.steamIdOf( client );
         if ( steamId.empty() )
             return "-";
 
-        PlayerRating @r = this.find( steamId );
-        if ( @r == null )
+        PlayerProfile @profile = this.findProfile( steamId );
+        if ( @profile == null )
             return S_COLOR_WHITE + "0";
 
-        return S_COLOR_WHITE + this.displayValue( r );
+        PlayerRating @r;
+        if ( hunterRole )
+            @r = profile.hunter;
+        else
+            @r = profile.hider;
+
+        return S_COLOR_WHITE + this.displayValue( r, hunterRole );
     }
 }
 
