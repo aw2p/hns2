@@ -1,0 +1,297 @@
+<!--
+HNS end-of-game map vote page (ported from JCA's map vote). It lives in
+hns_mapvote_v1.pk3 as ui/porkui/hns_mapvote_v1.rml and the server opens it with
+the "meop" game command (gametypes/hns/map-vote.as showMenu):
+
+    meop hns_mapvote_v1 <map1> <map2> <map3> <cs> <pics>
+
+cgame turns that into "menu_open hns_mapvote_v1 param1 <map1> ... param4 <cs>
+param5 <pics>", so the page reads its maps from the URL parameters. <pics> is
+one character per map: "1" is our own picture in hns_levelshots_v1.pk3 at
+/gfx/hns_levelshots/<map>.jpg, "2" only the map's own levelshot at
+/levelshots/<map>.jpg, "0" none: the game's "unknown map" picture
+(gfx/ui/unknownmap). <cs> is the configstring the server keeps the live tally
+in ("<votes1> <votes2> <votes3> <voters>", MAPVOTE_CS), which the page polls to
+draw a bar under each map. <cs>+1..+3 are the map title configstrings (empty
+here, the page then shows the file name).
+
+Clicking a map sends "mapvote <n>" and highlights it; the page stays open to
+watch the bars until Esc or the map change.
+
+Chat: an open UI page takes every key (key_dest key_menu), so the page catches
+Enter/T (messagemode) and Y (messagemode2), and hands the keys back after the
+message line closes. The client caches pages by name, so any change to this
+file needs a new page version and pak name.
+-->
+<rml>
+<head>
+	<title>mapvote</title>
+	<link rel="stylesheet" type="text/css" href="css/html4.rcss" />
+	<link rel="stylesheet" type="text/css" href="css/base.rcss" />
+	<style>
+		#mv {
+			position: absolute;
+			top: 26%;
+			width: 100%;
+			text-align: center;
+		}
+		#mv-panel {
+			display: inline-block;
+			padding: 14dp 16dp 10dp 16dp;
+			background: #0b0b12f2;
+			border: 1dp #ffffff28;
+		}
+		#mv-title {
+			margin-bottom: 12dp;
+			font-size: 24dp;
+		}
+		.mv-map {
+			display: inline-block;
+			width: 320dp;
+			margin: 0 8dp;
+			padding: 6dp;
+			background: #1a1a26;
+			border: 2dp #ffffff20;
+			font-size: 18dp;
+			color: #ffffff;
+		}
+		.mv-map:hover {
+			background: #3c2f66;
+			border: 2dp #ffffffd0;
+		}
+		.mv-map.mv-picked {
+			background: #4a3a14;
+			border: 2dp #e0b030;
+		}
+		.mv-pic {
+			display: block;
+			width: 320dp;
+			height: 180dp;
+		}
+		.mv-name {
+			display: block;
+			height: 22dp;
+			padding-top: 6dp;
+			white-space: nowrap;
+			overflow: hidden;
+		}
+		.mv-file {
+			display: block;
+			height: 16dp;
+			font-size: 13dp;
+			color: #ffffff90;
+		}
+		.mv-bar {
+			display: block;
+			height: 10dp;
+			margin-top: 6dp;
+			background: #00000090;
+		}
+		.mv-fill {
+			display: block;
+			width: 0%;
+			height: 10dp;
+			background: #e0b030;
+		}
+		.mv-count {
+			display: block;
+			padding-top: 3dp;
+			font-size: 14dp;
+			color: #ffffffc0;
+		}
+		#mv-hint {
+			margin-top: 10dp;
+			font-size: 13dp;
+			color: #ffffff90;
+		}
+	</style>
+	<script>
+		int mvCs = -1;
+		int mvTimer = -1;
+		int mvChoices = 0;
+		array<String> mvMaps;
+		array<String> mvTitles; // last title drawn for each map
+		int mvChat = 0; // 0 not chatting, 1 messagemode sent, 2 message line seen open
+		uint mvChatAt = 0;
+
+		void onMapVoteShow( Element @body, Event @ev )
+		{
+			const Dictionary @dict = body.ownerDocument.URL.getParameters();
+			String @pics = null; // "1"/"0" per map: does the server have a levelshot for it
+			dict.get( 'param5', @pics );
+			if( @pics == null ) {
+				@pics = '';
+			}
+			String rml = '';
+			mvChoices = 0;
+			mvMaps.resize( 0 );
+			mvTitles.resize( 0 );
+			for( int i = 0; i < 3; i++ ) {
+				String @map = null;
+				dict.get( 'param' + ( i + 1 ), @map );
+				if( @map == null || map.empty() ) {
+					break;
+				}
+				rml += '<div class="mv-map" id="mv-map' + ( i + 1 ) + '" choice="' + ( i + 1 ) + '" onclick="$onMapVoteClick">';
+				String pic = pics.substr( i, 1 );
+				if( pic == '1' ) {
+					rml += '<img class="mv-pic" src="/gfx/hns_levelshots/' + map + '.jpg" />';
+				} else if( pic == '2' ) {
+					rml += '<img class="mv-pic" src="/levelshots/' + map + '.jpg" />';
+				} else {
+					rml += '<img class="mv-pic" src="/gfx/ui/unknownmap" />';
+				}
+				rml += '<div class="mv-name" id="mv-name' + ( i + 1 ) + '">' + map + '</div>';
+				rml += '<div class="mv-file" id="mv-file' + ( i + 1 ) + '"></div>';
+				rml += '<div class="mv-bar"><div class="mv-fill" id="mv-fill' + ( i + 1 ) + '"></div></div>';
+				rml += '<div class="mv-count" id="mv-count' + ( i + 1 ) + '">0 votes</div>';
+				rml += '</div>';
+				mvChoices++;
+				mvMaps.insertLast( map );
+				mvTitles.insertLast( '' );
+			}
+			body.getElementById( 'mv-maps' ).setInnerRML( rml );
+
+			String @cs = null;
+			dict.get( 'param4', @cs );
+			mvCs = ( @cs != null && !cs.empty() ) ? cs.toInt() : -1;
+			mvChat = 0;
+			mapVoteTitles();
+			mapVoteUpdate();
+			if( mvTimer == -1 ) {
+				mvTimer = window.setInterval( mapVotePoll, 200 );
+			}
+		}
+
+		void onMapVoteHide( Element @body, Event @ev )
+		{
+			if( mvTimer != -1 ) {
+				window.clearInterval( mvTimer );
+				mvTimer = -1;
+			}
+		}
+
+		bool mapVotePoll()
+		{
+			mapVoteTitles();
+			mapVoteUpdate();
+			mapVoteChatCheck();
+			return true;
+		}
+
+		// Enter/T: chat, Y: team chat, with the page left open (see the top of this file)
+		void onMapVoteKeydown( Element @self, Event @ev )
+		{
+			int key = ev.getParameter( 'key_identifier', 0 );
+			String cmd = '';
+			if( key == 72 || key == 61 || key == 31 ) { // KI_RETURN, KI_NUMPADENTER, KI_T
+				cmd = 'messagemode';
+			} else if( key == 36 ) { // KI_Y
+				cmd = 'messagemode2';
+			}
+			if( cmd.empty() || mvChat != 0 ) {
+				return;
+			}
+			mvChat = 1;
+			mvChatAt = window.time;
+			game.execAppend( cmd + '\n' );
+		}
+
+		// once the message line closes again, give the keys back to this page
+		void mapVoteChatCheck()
+		{
+			if( mvChat == 0 ) {
+				return;
+			}
+			bool chatting = game.cvar( 'con_messageMode' ).toInt() != 0;
+			if( mvChat == 1 ) {
+				if( chatting ) {
+					mvChat = 2;
+				} else if( window.time - mvChatAt > 2000 ) {
+					mvChat = 0; // it never opened (e.g. a demo); nothing to give back
+				}
+				return;
+			}
+			if( !chatting ) {
+				mvChat = 0;
+				game.execAppend( 'menu_force 1\nmenu_force 0\n' );
+			}
+		}
+
+		// titles from <cs>+1..+3; polled too, in case they arrive after the page opens
+		void mapVoteTitles()
+		{
+			if( mvCs < 0 ) {
+				return;
+			}
+			Element @body = @window.document.body;
+			for( int i = 0; i < mvChoices; i++ ) {
+				String title = game.cs( mvCs + 1 + i );
+				if( title == mvTitles[i] ) {
+					continue;
+				}
+				mvTitles[i] = title;
+				Element @name = body.getElementById( 'mv-name' + ( i + 1 ) );
+				Element @file = body.getElementById( 'mv-file' + ( i + 1 ) );
+				if( @name == null || @file == null ) {
+					continue;
+				}
+				name.setInnerRML( title.empty() ? mvMaps[i] : title );
+				file.setInnerRML( title.empty() ? '' : mvMaps[i] );
+			}
+		}
+
+		// tally: "<votes1> <votes2> <votes3> <voters>"; bars are each map's share of the voters
+		void mapVoteUpdate()
+		{
+			if( mvCs < 0 ) {
+				return;
+			}
+			String tally = game.cs( mvCs );
+			if( tally.empty() ) {
+				return;
+			}
+			int voters = tally.getToken( mvChoices ).toInt();
+			Element @body = @window.document.body;
+			for( int i = 0; i < mvChoices; i++ ) {
+				int n = tally.getToken( i ).toInt();
+				Element @fill = body.getElementById( 'mv-fill' + ( i + 1 ) );
+				Element @count = body.getElementById( 'mv-count' + ( i + 1 ) );
+				if( @fill != null ) {
+					int pct = voters > 0 ? ( 100 * n ) / voters : 0;
+					fill.css( 'width', '' + pct + '%' );
+				}
+				if( @count != null ) {
+					count.setInnerRML( '' + n + ( n == 1 ? ' vote' : ' votes' ) );
+				}
+			}
+		}
+
+		// votes and stays open, so the bars can be watched; clicking another map changes the vote
+		void onMapVoteClick( Element @self, Event @ev )
+		{
+			String choice = self.getAttr( 'choice', '' );
+			if( choice.empty() ) {
+				return;
+			}
+			game.execAppend( 'cmd mapvote ' + choice + '\n' );
+			Element @body = @window.document.body;
+			for( int i = 1; i <= mvChoices; i++ ) {
+				Element @map = body.getElementById( 'mv-map' + i );
+				if( @map != null ) {
+					map.setClass( 'mv-picked', ( '' + i ) == choice );
+				}
+			}
+		}
+	</script>
+</head>
+<body onshow="$onMapVoteShow" onhide="$onMapVoteHide" onkeydown="$onMapVoteKeydown">
+	<div id="mv">
+		<div id="mv-panel">
+			<div id="mv-title">Vote for the next map</div>
+			<div id="mv-maps"></div>
+			<div id="mv-hint">Click a map to vote (click another to change it). Enter or T to chat, Y for team chat. Esc closes this; mapvote 1, 2 or 3 in the console also votes.</div>
+		</div>
+	</div>
+</body>
+</rml>

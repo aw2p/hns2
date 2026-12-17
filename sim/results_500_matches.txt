@@ -1,0 +1,121 @@
+==================================================================================
+Scenario A: regular 8-player lobby, 500 matches, 1 hunter, auto teams (current set-up)
+==================================================================================
+matches: 500 (rated 500)   rounds: 2668   rated rounds: 2668   unrated rounds: 0
+avg rounds/match: 5.34   hunter (ALPHA) round win rate: 0.063   mean scoreAlpha: 0.200
+mean predicted hunter win chance: 0.1948 (actual rated-round hunter win rate 0.0630; mean rated scoreAlpha 0.200)
+
+name         true        mu   sigma  rounds    ELO  hunts  huntW%  hideW%
+Pro          33.0    42.114   2.098    2668    195   2662     6.3   100.0
+Great        29.5     7.897   1.728    2668     63      1     0.0    93.7
+Good         27.0     7.796   1.728    2668     62      1     0.0    93.7
+Avg2         25.5     7.496   1.728    2668     61      0     0.0    93.7
+Avg1         25.0     7.795   1.728    2668     62      1     0.0    93.7
+Casual2      23.5     8.093   1.728    2668     63      2     0.0    93.7
+Casual1      22.0     7.897   1.728    2668     63      1     0.0    93.7
+Newbie       19.0     7.496   1.728    2668     61      0     0.0    93.7
+
+Pearson true skill vs mu: 0.692   vs ELO: 0.693
+ELO range: 61 .. 195 (spread 134)   mu range: 7.50 .. 42.11
+
+Snapshots (match: name=ELO):
+    1: Pro=1 Great=1 Good=0 Avg2=-1 Avg1=-1 Casual2=0 Casual1=1 Newbie=-1
+   10: Pro=89 Great=-9 Good=-9 Avg2=-10 Avg1=-9 Casual2=-8 Casual1=-9 Newbie=-10
+   25: Pro=114 Great=11 Good=10 Avg2=9 Avg1=10 Casual2=11 Casual1=11 Newbie=9
+   50: Pro=151 Great=36 Good=36 Avg2=35 Avg1=36 Casual2=37 Casual1=36 Newbie=35
+  100: Pro=182 Great=54 Good=53 Avg2=52 Avg1=53 Casual2=55 Casual1=54 Newbie=52
+  200: Pro=194 Great=61 Good=61 Avg2=60 Avg1=61 Casual2=62 Casual1=61 Newbie=60
+  300: Pro=195 Great=63 Good=62 Avg2=61 Avg1=62 Casual2=63 Casual1=63 Newbie=61
+  400: Pro=196 Great=63 Good=62 Avg2=61 Avg1=62 Casual2=63 Casual1=63 Newbie=61
+  500: Pro=195 Great=63 Good=62 Avg2=61 Avg1=62 Casual2=63 Casual1=63 Newbie=61
+
+By number of hiders:
+hiders       n   actual hunter win%  predicted%  mean scoreAlpha
+     7    2668                 6.30       19.48            0.200
+
+roster size distribution: {2: 3, 3: 11, 4: 30, 5: 60, 6: 112, 7: 99, 8: 88, 9: 97}
+==================================================================================
+Scenario B: public server, 16-player pool with varying activity, 500 matches (current set-up)
+==================================================================================
+matches: 500 (rated 477)   rounds: 2635   rated rounds: 2508   unrated rounds: 127
+avg rounds/match: 5.27   hunter (ALPHA) round win rate: 0.054   mean scoreAlpha: 0.160
+mean predicted hunter win chance: 0.1476 (actual rated-round hunter win rate 0.0510; mean rated scoreAlpha 0.157)
+unrated reasons: {'bots in round': 101, 'needs 3+ players': 26}
+
+name         true        mu   sigma  rounds    ELO  hunts  huntW%  hideW%
+Ringer       34.0    29.030   2.819     517    154    432    13.0   100.0
+CasualD      30.0     2.952   2.259     847     56      5     0.0    97.4
+Rare         29.0    20.285   4.648     150     97    103     3.9    98.2
+RegularD     28.5     8.310   2.106    1611     80    279     9.3    96.5
+CasualA      27.5     5.430   2.039    1040     69      5    60.0    96.6
+RegularB     26.0     4.096   1.961    1902     64     14    21.4    95.9
+CasualC      25.5     7.739   2.535     888     72    304     3.3    97.9
+RegularE     25.0    11.585   2.322    1382     90   1191     1.8    88.2
+RegularA     24.5     5.838   1.973    1978     71    137     5.1    96.0
+CasualF      24.0     3.294   2.358     678     56     41    12.2    95.5
+CasualB      23.0     2.288   2.092    1043     56     73     2.7    96.4
+RegularC     22.0     3.589   1.969    1765     62     10    30.0    95.8
+CasualE      21.0     3.512   2.364     684     57      0     0.0    95.4
+RegularF     20.5     2.296   2.007    1267     57      4    75.0    95.6
+NewbieB      20.0     3.122   2.491     535     54     30     0.0    96.4
+NewbieA      18.0     0.295   2.437     588     44      2     0.0    95.1
+
+Pearson true skill vs mu: 0.744   vs ELO: 0.765
+ELO range: 44 .. 154 (spread 110)   mu range: 0.30 .. 29.03
+
+Snapshots (match: name=ELO):
+    1: RegularD=0 CasualC=4 RegularE=1 RegularA=-1 RegularC=-1 RegularF=-1 NewbieB=-1
+   10: Ringer=1 CasualD=0 Rare=8 RegularD=-8 CasualA=-2 RegularB=-6 CasualC=10 RegularE=22 RegularA=-14 CasualF=17 CasualB=11 RegularC=-1 RegularF=-2 NewbieB=-10 NewbieA=-9
+   25: Ringer=9 CasualD=1 Rare=18 RegularD=-5 CasualA=0 RegularB=-17 CasualC=23 RegularE=52 RegularA=-20 CasualF=30 CasualB=9 RegularC=-9 CasualE=-5 RegularF=-2 NewbieB=0 NewbieA=-17
+   50: Ringer=49 CasualD=2 Rare=27 RegularD=19 CasualA=-7 RegularB=6 CasualC=38 RegularE=79 RegularA=13 CasualF=21 CasualB=30 RegularC=-6 CasualE=-4 RegularF=-6 NewbieB=6 NewbieA=-12
+  100: Ringer=61 CasualD=11 Rare=35 RegularD=44 CasualA=3 RegularB=26 CasualC=59 RegularE=114 RegularA=30 CasualF=24 CasualB=41 RegularC=22 CasualE=1 RegularF=23 NewbieB=13 NewbieA=-10
+  200: Ringer=104 CasualD=41 Rare=49 RegularD=55 CasualA=24 RegularB=53 CasualC=71 RegularE=106 RegularA=59 CasualF=23 CasualB=46 RegularC=50 CasualE=37 RegularF=44 NewbieB=29 NewbieA=12
+  300: Ringer=147 CasualD=50 Rare=76 RegularD=70 CasualA=37 RegularB=64 CasualC=72 RegularE=99 RegularA=64 CasualF=43 CasualB=48 RegularC=56 CasualE=52 RegularF=54 NewbieB=29 NewbieA=23
+  400: Ringer=142 CasualD=51 Rare=91 RegularD=75 CasualA=56 RegularB=67 CasualC=84 RegularE=101 RegularA=67 CasualF=47 CasualB=53 RegularC=65 CasualE=53 RegularF=50 NewbieB=45 NewbieA=29
+  500: Ringer=154 CasualD=56 Rare=97 RegularD=80 CasualA=69 RegularB=64 CasualC=72 RegularE=90 RegularA=71 CasualF=56 CasualB=56 RegularC=62 CasualE=57 RegularF=57 NewbieB=54 NewbieA=44
+
+By number of hiders:
+hiders       n   actual hunter win%  predicted%  mean scoreAlpha
+     2      72                25.00       40.03            0.279
+     3     169                12.43       34.39            0.199
+     4     319                 5.96       24.07            0.158
+     5     565                 5.66       16.28            0.156
+     6     515                 5.83       11.55            0.164
+     7     419                 0.95        7.79            0.133
+     8     449                 0.89        4.99            0.138
+
+==================================================================================
+Scenario C (comparison only): regular 8-player lobby, 500 matches, win/loss score instead of dominance margin
+==================================================================================
+matches: 500 (rated 500)   rounds: 2664   rated rounds: 2664   unrated rounds: 0
+avg rounds/match: 5.33   hunter (ALPHA) round win rate: 0.062   mean scoreAlpha: 0.062
+mean predicted hunter win chance: 0.0572 (actual rated-round hunter win rate 0.0616; mean rated scoreAlpha 0.062)
+
+name         true        mu   sigma  rounds    ELO  hunts  huntW%  hideW%
+Pro          33.0    42.163   2.878    2664    177   2570     6.4   100.0
+Great        29.5    10.292   2.332    2664     56     14     0.0    93.8
+Good         27.0    10.298   2.332    2664     56     13     0.0    93.8
+Avg2         25.5    10.318   2.332    2664     56     10     0.0    93.8
+Avg1         25.0    10.312   2.332    2664     56     11     0.0    93.8
+Casual2      23.5    10.272   2.332    2664     56     17     0.0    93.8
+Casual1      22.0    10.285   2.332    2664     56     15     0.0    93.8
+Newbie       19.0    10.292   2.332    2664     56     14     0.0    93.8
+
+Pearson true skill vs mu: 0.689   vs ELO: 0.689
+ELO range: 56 .. 177 (spread 121)   mu range: 10.27 .. 42.16
+
+Snapshots (match: name=ELO):
+    1: Pro=0 Great=0 Good=0 Avg2=0 Avg1=0 Casual2=0 Casual1=0 Newbie=0
+   10: Pro=0 Great=0 Good=0 Avg2=0 Avg1=0 Casual2=0 Casual1=0 Newbie=0
+   25: Pro=19 Great=-3 Good=-3 Avg2=-3 Avg1=-3 Casual2=-3 Casual1=-3 Newbie=-3
+   50: Pro=81 Great=3 Good=3 Avg2=3 Avg1=3 Casual2=3 Casual1=3 Newbie=3
+  100: Pro=104 Great=20 Good=20 Avg2=20 Avg1=20 Casual2=20 Casual1=20 Newbie=20
+  200: Pro=144 Great=40 Good=40 Avg2=40 Avg1=40 Casual2=40 Casual1=40 Newbie=40
+  300: Pro=172 Great=52 Good=52 Avg2=52 Avg1=52 Casual2=52 Casual1=52 Newbie=52
+  400: Pro=182 Great=54 Good=54 Avg2=54 Avg1=54 Casual2=54 Casual1=54 Newbie=54
+  500: Pro=177 Great=56 Good=56 Avg2=56 Avg1=56 Casual2=56 Casual1=56 Newbie=56
+
+By number of hiders:
+hiders       n   actual hunter win%  predicted%  mean scoreAlpha
+     7    2664                 6.16        5.72            0.062
+
