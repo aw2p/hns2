@@ -113,14 +113,16 @@ spawn entity). GoldSrc maps (CS 1.6 `.bsp`) cannot be loaded by this engine.
 With `hns_auto_teams 1` (default, **auto teams**), every player on a playing
 team is re-assigned each round at PREROUND:
 
-* The script picks exactly `hns_seekers` hunters whose combined skill rating
-  makes the predicted JAEGERS win chance closest to 50%; everyone else hides.
-  It is not a team balance in the usual sense — it chooses which players get
-  the hunter role for that round.
-* Ties (all new players start with the same rating) prefer players who have
-  hunted least this match, then random, so hunter duty rotates.
-* Each player is told their role in chat, and the predicted win chance is
-  announced like JCA ("JAEGERS is 57% favoured" / "Teams are evenly matched").
+* The script picks exactly `hns_seekers` hunters on a **rotation quota**:
+  players who have hunted least this match are eligible first and the choice
+  among them is random (if fewer than the needed number are in that tier, the
+  next tier fills the rest). Everyone else hides. Every regular player
+  therefore gets hunter rounds, so the rating measures everyone instead of
+  the highest-rated player hunting every round.
+* Each player is told their role in chat, and the predicted win chance from
+  the ratings is still announced like JCA ("GEISELN is 93% favoured" / "Teams
+  are evenly matched") — with 1 hunter vs many hiders the hiders are usually
+  heavily favoured. It is informational; it no longer chooses the hunter.
 * `join` is handled by the script: spectators type `join` (or `join jaegers` /
   `join geiseln`) and join the player pool; the next PREROUND assigns their
   role. `join spec` (or the stock `spec` command) spectates. Joining mid-round
@@ -152,20 +154,30 @@ to HNS's asymmetric roles:
   least 3 players in total** (e.g. 1 hunter + 2 hiders). 1v1/1v2 rounds don't
   change ratings. Players without a Steam ID aren't rated and count as average
   players when working out team strength (the scoreboard shows `-` for them).
-* **Round score = winner + dominance margin** (hunters' score, in `[0, 1]`;
-  hiders get `1 - score`):
-  * hunters win: `1.0` for an instant wipe down to `0.75` if the last hider
-    falls at the buzzer (scaled by how much of the timer was left);
-  * hiders win: `1.0` for a timer win with all hiders still alive down to
-    `0.75` with a single survivor (scaled by the fraction of hiders left);
-  * draw/cancel: `0.5`.
+* **Win/loss is the OpenSkill score** (winner `1.0`, loser `0.0`, draw `0.5`),
+  so the predicted win chance stays a real win probability.
+* **Dominance margin scales the rating move**: the round's hunters' dominance
+  score `d` (fast wipe -> close to `1.0`, last-second knife -> `0.75`; hiders
+  surviving in numbers -> close to `0.0`, a lone survivor -> `0.25`) gives a
+  multiplier `1 + 0.3 * |2*d - 1|` on the mu change: a dominant win moves
+  ratings more than a narrow one, without skewing the prediction.
+* **Individual hider survival adjustment**: after the team update, each hider
+  gets a small personal correction:
+  * personal score = `1.0` if they survive to the timer, or `0.5 * fraction
+    of the round survived` if they are caught;
+  * expected score = `sigmoid( 0.6 + (mu_hider - mu_hunter) / 12 )`;
+  * `mu += 0.25 * (personal - expected)`.
+  This lets good hiders separate from weak hiders even though the team result
+  is shared (with several hunters, `mu_hunter` is their average).
 * As in JCA, each round moves ratings at half strength (`RATING_UPDATE_WEIGHT
   = 0.5`), with a little added uncertainty per round (`tau`) so ratings never
   freeze. A heavy favourite winning still rates, just by very little; an
   upset is worth a lot.
 * The scoreboard ELO column shows the conservative estimate `mu - 3*sigma`,
-  shifted so new players show `0` and scaled by 4: an established average
-  player sits around 80.
+  shifted so new players show `0` and scaled by 4. (With hunter rotation and
+  the individual hider adjustment displayed values settle lower than the old
+  top-hunter setup: the 500-match fixed-lobby simulation ended around -2..66;
+  the display scale can be changed independently if a wider spread is wanted.)
 * After each rated round every rated participant sees `Skill: 71 (+0.3)` (one
   decimal) in the console. Unrated rounds explain why instead, e.g. `Skill: 80
   (no change, needs 3+ players)`.
@@ -299,10 +311,10 @@ engine's `callvote map <name>` is taken over by the script (see Map vote).
 | `hns.gtd` | gametype descriptor (`title`, `message`) |
 | `hns/main.as` | cvars and constants |
 | `hns/utils.as` | `displayName`, `hnsFormatTime` helpers |
-| `hns/ratings.as` | `RatingSystem`: OpenSkill maths, persistence to `ratings/hns.txt`, rated-round rules, win-chance message, scoreboard ELO (adapted from JCA) |
+| `hns/ratings.as` | `RatingSystem`: OpenSkill maths (binary win/loss score, dominance margin multiplier), individual hider survival adjustment, persistence to `ratings/hns.txt`, rated-round rules, win-chance message, scoreboard ELO (adapted from JCA) |
 | `hns/stats.as` | per-match K / D / Surv counters (survive role swaps) |
-| `hns/player.as` | loadouts, `hnsSetTeam`, rating-based `hnsAssignRoles`, join handling, preround freeze helpers |
-| `hns/round.as` | `cHNSRound`: PREROUND → ROUND → ROUNDFINISHED → POSTROUND state machine, win conditions, dominance scoring, beacon |
+| `hns/player.as` | loadouts, `hnsSetTeam`, rotation-quota `hnsAssignRoles`, join handling, preround freeze helpers |
+| `hns/round.as` | `cHNSRound`: PREROUND → ROUND → ROUNDFINISHED → POSTROUND state machine, win conditions, dominance margin scoring, hider survival tracking, beacon |
 | `hns/map-vote.as` | `MapVote`: end-of-game map vote, tally configstrings, vote page/menu, `callvote map` handling and map loading (adapted from JCA) |
 | `hns/gt-callins.as` | `GT_*` entry points, commands/callvotes, score events, HUD, scoreboard, spawn selection, init |
 | `hns/tips.as` | warmup tips (HNS tips, index in cvar `hns_tip`) |
@@ -327,10 +339,12 @@ Notes for anyone hacking on it:
   the JAEGERS/GEISELN team names from being overwritten with clan names every
   frame.
 * Ratings and role selection: `RatingSystem` (ratings.as) keeps one combined
-  rating per Steam ID; `hnsSelectHunters` (player.as) searches all hunter
-  subsets of size `hns_seekers` for the predicted win chance closest to 50%
-  (exhaustive up to 18 players, then greedy swaps), tie-breaking on fewest
-  hunts this match.
+  rating per Steam ID. `hnsSelectHunters` (player.as) picks the round's
+  hunters from the players with the fewest hunts this match (rotation quota,
+  random within the lowest tier) so everyone hunts regularly. The team BT
+  update scores binary win/loss and scales its mu move by the dominance
+  margin (`RATING_MARGIN_WEIGHT`); each hider then gets the individual survival
+  adjustment (`RATING_SURVIVAL_*`).
 * **Map vote assets:** `mapVote.precache()` (called from `GT_InitGametype`,
   while `G_PureFile` still works) pure-lists the pak containing
   `ui/porkui/hns_mapvote_v1.rml` and the levelshots pak containing
@@ -354,10 +368,16 @@ Notes for anyone hacking on it:
 * **Ratings need Steam IDs.** Players without a `steam_id` (e.g. on a server
   with Steam auth disabled, or bots) aren't rated; bots also make a round
   unrated. Such players count as average for the win-chance prediction.
-* **Auto teams tie-breaking:** with equal ratings the script rotates hunters
-  by fewest hunts this match; once ratings differ, the strongest hunters tend
-  to be picked every round (that is the point: the predicted chance is kept
-  near 50%). Use `callvote hns_auto_teams 0` for manual, unrated games.
+* **Hunter rotation:** because hunters rotate on fewest hunts this match
+  (random within the tier), with 1 hunter in a 7-hider lobby the hunter is
+  usually a big underdog (the fixed-lobby simulation measured ~1% hunter round
+  wins with rotation). The predicted win chance in chat is informational only
+  and no longer chooses the hunter. Use `callvote hns_auto_teams 0` for manual,
+  unrated games.
+* **ELO scale:** with rotation and individual hider adjustment, displayed ELO
+  values settle lower than the old permanent-hunter setup (about -2..66 in the
+  500-match fixed-lobby simulation). This is only the display scale, not the
+  rating maths.
 * **Manual mode** does not enforce `hns_seekers`; teams are whatever players
   picked, and a round without both hunters and hiders is a draw.
 * **Hiders' 50 HP/100 HP split** relies on the stock weak gunblade (50 damage,

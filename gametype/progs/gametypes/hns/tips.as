@@ -15,12 +15,12 @@ const String TIP_HIGHLIGHT = S_COLOR_YELLOW;
 
 const array<String> TIPS = {
     "JAEGERS hunt with a one-hit knife. GEISELN hide and survive until the round timer runs out",
-    "Hunters and hiders are picked automatically by skill rating each round. {callvote hns_auto_teams 0} turns that off (rounds are then not rated)",
+    "Hunters rotate each round among players who have hunted least this match. {callvote hns_auto_teams 0} turns auto teams off (rounds are then not rated)",
     "Hiders: {callvote hns_powered_hiders 1} gives everyone a boost-only gunblade",
     "Change the round length with {callvote hns_match_time 150} (seconds) and the number of hunters with {callvote hns_seekers 2}",
     "Hiders pass through each other by default; {callvote hns_clip_teammates 1} makes them collide. {callvote hns_clip_teams 0} lets hunters pass through hiders too",
     "The GEISELN beacon pings every living hider's position every 10 seconds. Turn it off with {callvote hns_beacon 0}",
-    "Skill ratings use OpenSkill: beat higher-rated opponents to climb. Only rounds with 3+ human players and auto teams on are rated",
+    "Skill ratings use OpenSkill: win rounds, survive longer as a hider and win decisively to climb. Only rounds with 3+ human players and auto teams on are rated",
     "As a hunter, listen for the beacon and check every corner. As a hider, keep moving and use the boost blast to reach hiding spots",
     "With the powered gunblade, fire at the floor or a nearby wall to blast-boost yourself",
     "Hiders only have 50 health, so one knife hit is enough. Do not get cornered",

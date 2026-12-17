@@ -4,14 +4,15 @@
 //                                TEAM_BETA  = GEISELN (hiders).
 //
 // With hns_auto_teams 1 (default, "auto teams") every player on a playing
-// team is put on one side each PREROUND by hnsAssignRoles(): the script picks
-// exactly hns_seekers hunters whose combined skill rating makes the predicted
-// JAEGERS win chance closest to 50%, and everyone else hides. With
-// hns_auto_teams 0 players pick their own teams (join / join jaegers /
-// join geiseln) and no round is rated.
+// team is put on one side each PREROUND by hnsAssignRoles(): hns_seekers
+// hunters are picked from the players who have hunted least this match (the
+// rotation quota, random within a count tier) and everyone else hides. This
+// gives everyone hunter rounds so the rating measures every player, instead
+// of the highest-rated player hunting every round. With hns_auto_teams 0
+// players pick their own teams (join / join jaegers / join geiseln) and no
+// round is rated.
 
-// rounds each player has hunted this match, used to rotate hunter duty when
-// ratings are tied (all new players start with the same rating)
+// rounds each player has hunted this match, used for the rotation quota
 int[] hnsHuntCount( HNS_MAX_CLIENTS );
 
 bool hnsAutoTeamsOff()
@@ -30,17 +31,6 @@ void hnsResetPlayerRoleState( int playerNum )
     if ( playerNum < 0 || playerNum >= int( hnsHuntCount.length() ) )
         return;
     hnsHuntCount[playerNum] = 0;
-}
-
-// How many times this player has hunted this match (lower = picked first on ties).
-int hnsHuntPriority( Client @client )
-{
-    if ( @client == null )
-        return 0;
-    int p = client.playerNum;
-    if ( p < 0 || p >= int( hnsHuntCount.length() ) )
-        return 0;
-    return hnsHuntCount[p];
 }
 
 // Give a player their role-appropriate loadout and health.
@@ -153,10 +143,12 @@ int hnsDesiredHunters( int total )
     return want;
 }
 
-// Pick k of the pool's players as hunters so the predicted JAEGERS win chance
-// is as close to 50% as possible. Ties (e.g. every new player has the same
-// rating) go to the players who have hunted least this match, then at random,
-// so hunter duty rotates instead of sticking to the same players.
+// Pick k hunters for this round from the players who have hunted least this
+// match (rotation quota). Players on the lowest hunt count are eligible first
+// and the choice among them is random; if fewer than k are eligible, the next
+// count tier fills the rest. Every player therefore gets hunter rounds, which
+// is what lets the rating measure every player rather than just the one who
+// would always be picked by rating.
 void hnsSelectHunters( array<Client@>@ pool, int k, array<bool>@ isHunter )
 {
     int n = int( pool.length() );
@@ -164,190 +156,43 @@ void hnsSelectHunters( array<Client@>@ pool, int k, array<bool>@ isHunter )
     for ( int i = 0; i < n; i++ )
         isHunter[i] = false;
 
-    if ( k < 1 || k >= n )
-        return;
-
-    array<double> mus( n );
-    array<double> sigmaSqs( n );
-    double totalMu = 0.0;
-    double totalSigmaSq = 0.0;
-
-    for ( int i = 0; i < n; i++ )
+    int chosen = 0;
+    int guard = 0;
+    while ( chosen < k && guard < 64 )
     {
-        mus[i] = ratings.muOf( pool[i] );
-        sigmaSqs[i] = ratings.sigmaSqOf( pool[i] );
-        totalMu += mus[i];
-        totalSigmaSq += sigmaSqs[i];
-    }
+        guard++;
 
-    // large pools: start from the k best (mu desc, then least-recently-hunted
-    // tie-break, then random) and improve by single swaps until the predicted
-    // win chance stops getting closer to 50%. Avoids evaluating C(n, k)
-    // combinations on big servers.
-    if ( n > 18 )
-    {
-        array<int> order( n );
-        for ( int i = 0; i < n; i++ )
-            order[i] = i;
-
-        // selection sort: mu desc, then hunt count asc, then a random key
-        array<int> sortKey( n );
-        for ( int i = 0; i < n; i++ )
-            sortKey[i] = rand();
-        for ( int i = 0; i < n; i++ )
-        {
-            int best = i;
-            for ( int j = i + 1; j < n; j++ )
-            {
-                int a = order[j];
-                int b = order[best];
-                bool better = false;
-                if ( mus[a] > mus[b] + 0.0001 )
-                    better = true;
-                else if ( mus[a] >= mus[b] - 0.0001 )
-                {
-                    int pa = hnsHuntPriority( pool[a] );
-                    int pb = hnsHuntPriority( pool[b] );
-                    if ( pa < pb )
-                        better = true;
-                    else if ( pa == pb && sortKey[a] < sortKey[b] )
-                        better = true;
-                }
-                if ( better )
-                    best = j;
-            }
-            if ( best != i )
-            {
-                int tmp = order[i];
-                order[i] = order[best];
-                order[best] = tmp;
-            }
-        }
-
-        for ( int i = 0; i < k; i++ )
-            isHunter[order[i]] = true;
-
-        double muH = 0.0;
-        double sH = 0.0;
+        // lowest hunt count among the not-yet-chosen players
+        int minCount = 0x7FFFFFFF;
         for ( int i = 0; i < n; i++ )
         {
             if ( isHunter[i] )
-            {
-                muH += mus[i];
-                sH += sigmaSqs[i];
-            }
+                continue;
+            int p = pool[i].playerNum;
+            int count = ( p >= 0 && p < int( hnsHuntCount.length() ) ) ? hnsHuntCount[p] : 0;
+            if ( count < minCount )
+                minCount = count;
         }
 
-        double curGap = abs( ratings.winChance( muH, sH, totalMu - muH, totalSigmaSq - sH ) - 0.5 ) * 200.0;
-        for ( int iter = 0; iter < n; iter++ )
+        array<int> eligible;
+        for ( int i = 0; i < n; i++ )
         {
-            int swapA = -1;
-            int swapB = -1;
-            double bestGap = curGap;
-
-            for ( int a = 0; a < n; a++ )
-            {
-                if ( !isHunter[a] )
-                    continue;
-                for ( int b = 0; b < n; b++ )
-                {
-                    if ( isHunter[b] )
-                        continue;
-                    double mu2 = muH - mus[a] + mus[b];
-                    double s2 = sH - sigmaSqs[a] + sigmaSqs[b];
-                    double gap = abs( ratings.winChance( mu2, s2, totalMu - mu2, totalSigmaSq - s2 ) - 0.5 ) * 200.0;
-                    if ( gap < bestGap - 0.05 )
-                    {
-                        bestGap = gap;
-                        swapA = a;
-                        swapB = b;
-                    }
-                }
-            }
-
-            if ( swapA < 0 )
-                break;
-
-            isHunter[swapA] = false;
-            isHunter[swapB] = true;
-            muH = muH - mus[swapA] + mus[swapB];
-            sH = sH - sigmaSqs[swapA] + sigmaSqs[swapB];
-            curGap = bestGap;
+            if ( isHunter[i] )
+                continue;
+            int p = pool[i].playerNum;
+            int count = ( p >= 0 && p < int( hnsHuntCount.length() ) ) ? hnsHuntCount[p] : 0;
+            if ( count == minCount )
+                eligible.insertLast( i );
         }
-        return;
+
+        while ( chosen < k && eligible.length() > 0 )
+        {
+            uint pick = uint( rand() ) % eligible.length();
+            isHunter[eligible[pick]] = true;
+            eligible.removeAt( pick );
+            chosen++;
+        }
     }
-
-    // iterate all combinations of k indices
-    array<int> idx( k );
-    for ( int i = 0; i < k; i++ )
-        idx[i] = i;
-
-    array<int> bestIdx( k );
-    for ( int i = 0; i < k; i++ )
-        bestIdx[i] = i;
-
-    double bestGap = -1.0;
-    int bestPriority = 0;
-    int bestRandom = 0;
-
-    while ( true )
-    {
-        double muH = 0.0;
-        double sH = 0.0;
-        int priority = 0;
-
-        for ( int i = 0; i < k; i++ )
-        {
-            int index = idx[i];
-            muH += mus[index];
-            sH += sigmaSqs[index];
-
-            int p = pool[index].playerNum;
-            if ( p >= 0 && p < int( hnsHuntCount.length() ) )
-                priority += hnsHuntCount[p];
-        }
-
-        double muD = totalMu - muH;
-        double sD = totalSigmaSq - sH;
-        double p = ratings.winChance( muH, sH, muD, sD );
-        double gap = abs( p - 0.5 ) * 200.0; // percentage points away from 50/50
-        int r = rand();
-
-        bool better = false;
-        if ( bestGap < 0.0 )
-            better = true;
-        else if ( gap < bestGap - 0.05 )
-            better = true;
-        else if ( gap <= bestGap + 0.05 )
-        {
-            if ( priority < bestPriority )
-                better = true;
-            else if ( priority == bestPriority && r < bestRandom )
-                better = true;
-        }
-
-        if ( better )
-        {
-            bestGap = gap;
-            bestPriority = priority;
-            bestRandom = r;
-            for ( int i = 0; i < k; i++ )
-                bestIdx[i] = idx[i];
-        }
-
-        // next combination
-        int pos = k - 1;
-        while ( pos >= 0 && idx[pos] == n - k + pos )
-            pos--;
-        if ( pos < 0 )
-            break;
-        idx[pos]++;
-        for ( int j = pos + 1; j < k; j++ )
-            idx[j] = idx[j - 1] + 1;
-    }
-
-    for ( int i = 0; i < k; i++ )
-        isHunter[bestIdx[i]] = true;
 }
 
 // Count playing-team clients by their client.team (not the engine's team lists,

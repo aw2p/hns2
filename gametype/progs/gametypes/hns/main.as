@@ -81,6 +81,11 @@ const uint HNS_POSTROUND_TIME = 3000;
 // GEISELN beacon: living hiders pulse the stock 25-health pickup sound
 const int HNS_BEACON_INTERVAL = 10; // seconds
 
+// Personal survival score for a hider caught during the round: 0.5 * fraction
+// of the round survived (surviving to the timer scores 1.0). Used by the
+// individual hider part of the rating update (ratings.as).
+const double HNS_SURVIVAL_CAUGHT_SCALE = 0.5;
+
 // fixed size for script-side per-player arrays (maxClients may not be set yet
 // when global objects are constructed, see JCA's trackers)
 const int HNS_MAX_CLIENTS = 256;

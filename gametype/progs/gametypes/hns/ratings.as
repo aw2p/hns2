@@ -6,8 +6,15 @@
 // uncertainty (sigma). One rating is kept per player: team strength is the sum
 // of the players' mu, so hunters (a small team) and hiders (a big team) are
 // compared as two teams, and uneven player counts work exactly like JCA's
-// 3v2 rounds. A round's score is the hunters' score in [0, 1] (see
-// cHNSRound.computeScoreAlpha); the hiders get 1 - score.
+// 3v2 rounds.
+//
+// The BT score is binary win/loss (1 / 0 / draw 0.5), so the predicted win
+// chance stays calibrated. The round's dominance margin (computeScoreAlpha)
+// only scales the size of the rating move (RATING_MARGIN_WEIGHT), and after
+// the team update each hider gets a small individual survival adjustment
+// (RATING_SURVIVAL_*) so hiding skill shows up in ratings even when the team
+// result is shared. Hunter selection is a rotation quota (see player.as), so
+// every player gets hunter rounds to be measured in.
 //
 // Ratings persist in a flat text file, one player per line:
 //   <steam_id> <mu> <sigma> <rounds> <last known name>
@@ -41,6 +48,20 @@ const int RATING_MIN_PLAYERS = 3;
 
 const double RATING_E = 2.718281828459045; // the script API has pow() but no exp()
 
+// Binary win/loss is the BT score; the dominance margin only scales the update.
+const double RATING_MARGIN_WEIGHT = 0.3;
+
+// Individual hider survival contribution (applied after the team update).
+// A hider's personal round score is 1.0 for surviving to the timer, or
+// 0.5 * fraction of the round survived when caught. The expected personal
+// score comes from the logistic of their rating against the hunter's:
+//   sigmoid( RATING_SURVIVAL_OFFSET + (mu_hider - mu_hunter) / RATING_SURVIVAL_SCALE )
+// A hider doing better than expected gains a little rating, one doing worse
+// loses a little, independently of how the team did.
+const double RATING_SURVIVAL_WEIGHT = 0.25;
+const double RATING_SURVIVAL_SCALE = 12.0;
+const double RATING_SURVIVAL_OFFSET = 0.6;
+
 class PlayerRating
 {
     String steamId;
@@ -64,6 +85,7 @@ class RoundParticipant
     int playerNum;
     String steamId;
     PlayerRating @rating; // null for players without a steam id (unrated)
+    double displayBefore;  // displayValue before this round's update
 }
 
 class RatingSystem
@@ -135,6 +157,11 @@ class RatingSystem
     {
         double c = sqrt( sigmaSqA + sigmaSqB + 2.0 * RATING_BETA * RATING_BETA );
         return 1.0 / ( 1.0 + pow( RATING_E, ( muB - muA ) / c ) );
+    }
+
+    double sigmoid( double x )
+    {
+        return 1.0 / ( 1.0 + pow( RATING_E, -x ) );
     }
 
     void updateBaseline()
@@ -329,9 +356,14 @@ class RatingSystem
         this.unratedReason = "";
     }
 
-    // Called when the round has been decided. scoreAlpha is the hunters' score
-    // for the round in [0, 1] (0.5 for a draw); the hiders get 1 - scoreAlpha.
-    void roundFinished( double scoreAlpha )
+    // Called when the round has been decided.
+    //   roundWinner: TEAM_ALPHA, TEAM_BETA, or -1 for a draw
+    //   dominance:   hunters' dominance score in [0, 1] (computeScoreAlpha);
+    //                only scales the rating move, the BT score is binary win/loss
+    //   hiderScores: per playerNum personal survival score for hiders (1.0 for
+    //                surviving to the timer, 0.5 * round fraction when caught,
+    //                negative when not scored)
+    void roundFinished( int roundWinner, double dominance, array<double>@ hiderScores )
     {
         this.lastWinChance = -1.0;
 
@@ -356,10 +388,20 @@ class RatingSystem
             return;
         }
 
-        if ( scoreAlpha < 0.0 )
-            scoreAlpha = 0.0;
-        if ( scoreAlpha > 1.0 )
+        // Win/loss score for the BT update; dominance only scales the move size.
+        double scoreAlpha;
+        if ( roundWinner == TEAM_ALPHA )
             scoreAlpha = 1.0;
+        else if ( roundWinner == TEAM_BETA )
+            scoreAlpha = 0.0;
+        else
+            scoreAlpha = 0.5;
+
+        if ( dominance < 0.0 )
+            dominance = 0.0;
+        if ( dominance > 1.0 )
+            dominance = 1.0;
+        double marginMult = 1.0 + RATING_MARGIN_WEIGHT * abs( 2.0 * dominance - 1.0 );
 
         // team totals; unrated participants (no steam id) count as average players.
         // Rated players get tau added to sigma first so it never collapses to zero.
@@ -424,20 +466,66 @@ class RatingSystem
             if ( @r == null )
                 continue;
 
-            double before = this.exactDisplayValue( r );
+            p.displayBefore = this.exactDisplayValue( r );
             double sigmaSq = r.sigma * r.sigma + RATING_TAU * RATING_TAU;
             double share = sigmaSq / teamSigmaSq[p.team];
 
-            r.mu += weight * share * omega[p.team];
+            r.mu += marginMult * weight * share * omega[p.team];
             double shrink = 1.0 - weight * share * delta[p.team];
             if ( shrink < RATING_KAPPA )
                 shrink = RATING_KAPPA;
             r.sigma = sqrt( sigmaSq * shrink );
             r.rounds++;
+        }
 
-            // The change is shown to one decimal place, from the unrounded values, so a small move
-            // reads "+0.3" rather than "+0" (or a misleading "+1" when it just crosses a .5).
-            double change = this.exactDisplayValue( r ) - before;
+        // Individual hider survival adjustment: reward hiders who survive longer
+        // than their rating predicts against the hunter(s), penalise those who
+        // are caught early. Only rated participants with a personal score count.
+        if ( @hiderScores != null && hiderScores.length() > 0 )
+        {
+            double hunterMuSum = 0.0;
+            int hunterCount = 0;
+            for ( uint i = 0; i < this.participants.length(); i++ )
+            {
+                RoundParticipant @p = this.participants[i];
+                if ( p.team == TEAM_ALPHA && @p.rating != null )
+                {
+                    hunterMuSum += p.rating.mu;
+                    hunterCount++;
+                }
+            }
+
+            if ( hunterCount > 0 )
+            {
+                double hunterMu = hunterMuSum / double( hunterCount );
+                for ( uint i = 0; i < this.participants.length(); i++ )
+                {
+                    RoundParticipant @p = this.participants[i];
+                    if ( p.team != TEAM_BETA || @p.rating == null )
+                        continue;
+                    if ( p.playerNum < 0 || p.playerNum >= int( hiderScores.length() ) )
+                        continue;
+
+                    double personal = hiderScores[p.playerNum];
+                    if ( personal < 0.0 )
+                        continue;
+
+                    double expected = this.sigmoid( RATING_SURVIVAL_OFFSET
+                        + ( p.rating.mu - hunterMu ) / RATING_SURVIVAL_SCALE );
+                    p.rating.mu += RATING_SURVIVAL_WEIGHT * ( personal - expected );
+                }
+            }
+        }
+
+        // Report each rated participant's total change (team + individual part).
+        for ( uint i = 0; i < this.participants.length(); i++ )
+        {
+            RoundParticipant @p = this.participants[i];
+            PlayerRating @r = p.rating;
+            if ( @r == null )
+                continue;
+
+            double change = this.exactDisplayValue( r ) - p.displayBefore;
             Client @client = @G_GetClient( p.playerNum );
             if ( @client != null && client.state() >= CS_SPAWNED && this.steamIdOf( client ) == p.steamId )
             {

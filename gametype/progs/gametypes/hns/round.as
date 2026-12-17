@@ -30,6 +30,11 @@ class cHNSRound
 
     uint beaconNextTime;
 
+    // personal survival scores for the current round, by playerNum: -1 when
+    // not scored (not a hider / left the game); 0.5 * survived fraction when
+    // caught; 1.0 when the hider survives to the end of the round
+    array<double> hiderSurvival;
+
     cHNSRound()
     {
         this.state = HNS_ROUNDSTATE_NONE;
@@ -49,6 +54,9 @@ class cHNSRound
         this.hidersPresent = false;
         this.predictionAnnounced = false;
         this.beaconNextTime = 0;
+        this.hiderSurvival.resize( HNS_MAX_CLIENTS );
+        for ( uint i = 0; i < this.hiderSurvival.length(); i++ )
+            this.hiderSurvival[i] = -1.0;
     }
 
     ~cHNSRound()
@@ -224,6 +232,8 @@ class cHNSRound
             this.huntersPresent = ( hnsAliveCount( HNS_HUNTER_TEAM ) > 0 );
             this.hidersPresent = ( this.hidersAtStart > 0 );
             this.hidersAliveAtEnd = this.hidersAtStart;
+            for ( uint i = 0; i < this.hiderSurvival.length(); i++ )
+                this.hiderSurvival[i] = -1.0;
 
             // first beacon pulse lands one interval into the round, so hiders
             // get a grace period after FIGHT before their position leaks
@@ -262,7 +272,10 @@ class cHNSRound
             this.roundEndTime = 0;
             match.setClockOverride( 0 );
 
-            double scoreAlpha = this.computeScoreAlpha();
+            // dominance margin for the rating update (also the basis of the
+            // scoreAlpha value the old prominence scoring used); the rating
+            // itself scores win/loss and only scales its move by this margin
+            double dominance = this.computeScoreAlpha();
 
             // add the round win to the winning team and announce it
             if ( this.roundWinner == TEAM_ALPHA )
@@ -302,7 +315,20 @@ class cHNSRound
                 }
             }
 
-            ratings.roundFinished( scoreAlpha );
+            // surviving hiders get the full personal survival score
+            Team @hidersEnd = @G_GetTeam( HNS_HIDER_TEAM );
+            for ( int i = 0; @hidersEnd.ent( i ) != null; i++ )
+            {
+                Entity @ent = @hidersEnd.ent( i );
+                if ( !ent.isGhosting() && ent.health > 0 )
+                {
+                    int p = ent.playerNum;
+                    if ( p >= 0 && p < int( this.hiderSurvival.length() ) && this.hiderSurvival[p] < 0.0 )
+                        this.hiderSurvival[p] = 1.0;
+                }
+            }
+
+            ratings.roundFinished( this.roundWinner, dominance, this.hiderSurvival );
             break;
         }
 
@@ -523,6 +549,23 @@ class cHNSRound
         {
             hnsStats.addKill( attacker.playerNum );
             attacker.client.addAward( S_COLOR_RED + "Hider knifed!" );
+        }
+
+        // personal survival score for the individual hider rating update
+        if ( target.team == HNS_HIDER_TEAM )
+        {
+            int p = target.playerNum;
+            if ( p >= 0 && p < int( this.hiderSurvival.length() ) && this.hiderSurvival[p] < 0.0 )
+            {
+                double frac = 0.0;
+                if ( this.roundEndTime > this.roundStartTime )
+                    frac = double( levelTime - this.roundStartTime ) / double( this.roundEndTime - this.roundStartTime );
+                if ( frac < 0.0 )
+                    frac = 0.0;
+                if ( frac > 1.0 )
+                    frac = 1.0;
+                this.hiderSurvival[p] = HNS_SURVIVAL_CAUGHT_SCALE * frac;
+            }
         }
 
         // win check is done every frame in think() (the dying player is still
